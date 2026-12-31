@@ -1,13 +1,48 @@
-# Manual smoke test of a published Windows build on a clean Windows machine.
+# Manual smoke test of a published Windows build on a clean Windows machine, compared with the build before it.
 name: Windows smoke test
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: 'Version to test, such as 3.9.19', required: true }
+      sha256: { description: 'SHA-256 of its Windows zip', required: true }
+      previous: { description: 'Version to compare with', required: true }
 permissions:
   contents: read
 jobs:
   smoke:
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ inputs.version }}
+      SHA256: ${{ inputs.sha256 }}
+      PREVIOUS: ${{ inputs.previous }}
+      ELECTRON: 42.3.3
+      ELECTRON_SHA256: d204d1aaf76e80db6102c482a2f7cc6d20c6c570e9ac6ac5bfee61155467e6a0
     steps:
-      - name: Machine
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Download and unpack
         shell: pwsh
-        run: '[Environment]::OSVersion.VersionString; node --version'
+        run: |
+          $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory $env:RUNNER_TEMP\t | Out-Null; Set-Location $env:RUNNER_TEMP\t
+          $rel = 'https://github.com/nikitacometa/flexq-releases/releases/download'
+          Invoke-WebRequest "$rel/v$env:VERSION/FlexQ-$env:VERSION-win.zip" -OutFile new.zip
+          Invoke-WebRequest "$rel/v$env:PREVIOUS/FlexQ-$env:PREVIOUS-win.zip" -OutFile old.zip
+          Invoke-WebRequest "https://github.com/electron/electron/releases/download/v$env:ELECTRON/electron-v$env:ELECTRON-win32-x64.zip" -OutFile electron.zip
+          if ((Get-FileHash new.zip).Hash -ne $env:SHA256) { throw 'the Windows zip is not the expected file' }
+          if ((Get-FileHash electron.zip).Hash -ne $env:ELECTRON_SHA256) { throw 'Electron is not the expected file' }
+          foreach ($n in 'new', 'old', 'electron') { New-Item -ItemType Directory $n | Out-Null; & $env:SystemRoot\System32\tar.exe -xf "$n.zip" -C $n; if ($LASTEXITCODE) { throw "cannot unpack $n.zip" } }
+      - name: Network
+        shell: pwsh
+        run: node smoke/run.mjs network $env:RUNNER_TEMP\t\new\FlexQ\resources\app.asar $env:RUNNER_TEMP\t\old\FlexQ\resources\app.asar $env:RUNNER_TEMP\t\electron\electron.exe
+      - name: App
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: node smoke/run.mjs app $env:RUNNER_TEMP\t\new\FlexQ\FlexQ.exe $env:VERSION
+      - name: Sign-in screen
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: { name: sign-in, path: sign-in.png, retention-days: 1, if-no-files-found: ignore }
