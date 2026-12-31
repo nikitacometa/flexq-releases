@@ -1,0 +1,13 @@
+# Manual smoke test of a published Windows build on a clean Windows machine.
+name: Windows smoke test
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Machine
+        shell: pwsh
+        run: '[Environment]::OSVersion.VersionString; node --version'
